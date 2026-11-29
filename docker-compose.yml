@@ -1,0 +1,13 @@
+services:
+  searxng:
+    image: searxng/searxng:latest
+    container_name: research-agent-searxng
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8888:8080"   # localhost only, never exposed to the network
+    env_file:
+      - ./searxng/secret.env     # SEARXNG_SECRET=..., generated locally, not committed
+    environment:
+      - SEARXNG_BASE_URL=http://127.0.0.1:8888/
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro

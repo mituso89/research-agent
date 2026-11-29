@@ -1,0 +1,29 @@
+{
+  "name": "research-agent",
+  "version": "1.0.0",
+  "description": "A research agent built step by step: Claude + tools, no framework (step 1).",
+  "scripts": {
+    "agent": "tsx --env-file=.env src/agent.ts",
+    "check-key": "tsx --env-file=.env src/check-key.ts",
+    "typecheck": "tsc --noEmit",
+    "search:up": "docker compose up -d",
+    "search:down": "docker compose down",
+    "search:test": "curl -s \"http://127.0.0.1:8888/search?q=Next.js+15&format=json\" | node -e \"let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);console.log(j.results.length+' results');j.results.slice(0,3).forEach(r=>console.log(r.url))})\""
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=26"
+  }
+}
