@@ -10,17 +10,17 @@ import Anthropic from "@anthropic-ai/sdk";
 // Settings
 // ---------------------------------------------------------------------------
 
-const MODEL = "claude-sonnet-5-5"; // cheap and capable; change later if you want
+const MODEL = "claude-haiku-5-5"; // cheap and capable; change later if you want
 const MAX_TURNS = 10; // safety stop so a confused loop cannot run forever
 const SEARXNG_URL = "http://127.0.0.1:8888"; // started by `npm run search:up`
 
-// Price per 1 million tokens, USD, for claude-sonnet-5-5.
-// Source: https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-11-29).
-const PRICE_PER_MTOK = {
-  input: 2.0,
-  output: 10.0,
-  cacheRead: 0.1, // only matters if you turn on prompt caching later
-};
+// Price per 1 million tokens, USD, for prompts up to 100k tokens.
+// Source: https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-21).
+const PRICES = {
+  "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01 },
+  "claude-sonnet-5-5": { input: 2.0, output: 10.0, cacheRead: 0.1 },
+} as const;
+const PRICE_PER_MTOK = PRICES[MODEL];
 
 const SYSTEM_PROMPT = `You are a research assistant.
 Use web_search to find sources and fetch_page to read them.
@@ -107,15 +107,26 @@ async function fetchPage(url: string, maxChars = 8000): Promise<string> {
 
 async function runTool(block: Anthropic.ToolUseBlock): Promise<Anthropic.ToolResultBlockParam> {
   console.log(`  -> ${block.name}(${JSON.stringify(block.input)})`);
-  // TODO: replace this placeholder with real dispatch to webSearch / fetchPage.
-  void webSearch;
-  void fetchPage;
-  return {
-    type: "tool_result",
-    tool_use_id: block.id,
-    content: "TODO: tool not implemented yet",
-    is_error: true,
-  };
+  try {
+    let content: string;
+    if (block.name === "web_search") {
+      const { query } = block.input as { query: string };
+      content = JSON.stringify(await webSearch(query));
+    } else if (block.name === "fetch_page") {
+      const { url } = block.input as { url: string };
+      content = await fetchPage(url);
+    } else {
+      throw new Error(`Unknown tool: ${block.name}`);
+    }
+    return { type: "tool_result", tool_use_id: block.id, content };
+  } catch (err) {
+    return {
+      type: "tool_result",
+      tool_use_id: block.id,
+      content: `Error: ${(err as Error).message}`,
+      is_error: true,
+    };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -128,9 +139,11 @@ type Totals = { input: number; output: number; cacheRead: number };
 
 function costUsd(totals: Totals): number {
   // TODO: use PRICE_PER_MTOK
-  void totals;
-  void PRICE_PER_MTOK;
-  return 0;
+    return (
+      (totals.input / 1_000_000) * PRICE_PER_MTOK.input +
+      (totals.output / 1_000_000) * PRICE_PER_MTOK.output +
+      (totals.cacheRead / 1_000_000) * PRICE_PER_MTOK.cacheRead
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -149,29 +162,43 @@ async function main() {
   const totals: Totals = { input: 0, output: 0, cacheRead: 0 };
 
   for (let turn = 1; turn <= MAX_TURNS; turn++) {
-    // TODO 3a: call Claude.
-    //   const response = await client.messages.create({
-    //     model: MODEL, max_tokens: 16000, system: SYSTEM_PROMPT, tools, messages,
-    //     output_config: { effort: "medium" },   // "low" is cheaper, "high" is more thorough
-    //   });
-    //
-    // TODO 3b: add response.usage numbers to totals.
-    //
+    const response = await client.messages.create({
+        model: MODEL, max_tokens: 16000, system: SYSTEM_PROMPT, tools, messages,
+        output_config: { effort: "medium" },
+    });
+    totals.input += response.usage.input_tokens;
+    totals.output += response.usage.output_tokens;
+    totals.cacheRead += response.usage.cache_read_input_tokens ?? 0;
+    console.log(`turn ${turn}: ${response.usage.input_tokens} in, ${response.usage.output_tokens} out`);
+    
     // TODO 3c: append Claude's reply to the history, ALL of it:
-    //   messages.push({ role: "assistant", content: response.content });
-    //   (not just the text: the tool_use blocks must be there for the next step)
+    messages.push({ role: "assistant", content: response.content }); 
     //
-    // TODO 3d: look at response.stop_reason:
-    //   "tool_use" -> find every block with type === "tool_use", run each with runTool,
-    //                 and push ONE user message whose content is the array of all results.
-    //                 Then `continue` the loop.
-    //   "end_turn" -> print the text blocks (type === "text"), print the cost, and return.
-    //   anything else ("max_tokens", "refusal", ...) -> print it and stop.
-    void client; void turn; void tools; void SYSTEM_PROMPT; void MODEL; void messages; void runTool;
-    break; // TODO: remove once the loop is real
+    if (response.stop_reason === "tool_use") {
+      const toolUses = response.content.filter((b) => b.type === "tool_use");
+      const results = await Promise.all(toolUses.map((b) => runTool(b)));
+      messages.push({ role: "user", content: results });
+      continue;
+    }
+
+    if (response.stop_reason === "end_turn") {
+      for (const block of response.content) {
+        if (block.type === "text") console.log(`\n${block.text}`);
+      }
+      printCost(totals);
+      return;
+    }
+
+    console.log(`\nStopped: ${response.stop_reason}`);
+    printCost(totals);
+    return;
   }
 
-  // TODO 3e: if you get here, MAX_TURNS ran out. Say so, and still print the cost.
+  console.log(`\nStopped after ${MAX_TURNS} turns without a final answer.`);
+  printCost(totals);
+}
+
+function printCost(totals: Totals) {
   console.log(`\nTokens: ${totals.input} in, ${totals.output} out. Cost: $${costUsd(totals).toFixed(4)}`);
 }
 

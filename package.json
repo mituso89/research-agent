@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit",
     "search:up": "docker compose up -d",
     "search:down": "docker compose down",
+    "sampling": "tsx --env-file=.env src/sampling.ts",
     "search:test": "curl -s \"http://127.0.0.1:8888/search?q=Next.js+15&format=json\" | node -e \"let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);console.log(j.results.length+' results');j.results.slice(0,3).forEach(r=>console.log(r.url))})\""
   },
   "keywords": [],
